@@ -1,0 +1,28 @@
+[project]
+name = "nosqlsink"
+version = "0.1.0"
+description = "Durable, pluggable NoSQL log sink for agentic workflows (MongoDB, DynamoDB, and Mongo-API-compatible flavors)"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+dependencies = [
+    "pymongo>=4.9",
+    "boto3>=1.34",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "mongomock>=4.1",
+    "moto[dynamodb]>=5.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/nosqlsink"]
