@@ -3,11 +3,11 @@ import time
 from contextlib import contextmanager
 from typing import Any
 
-from nosqlsink import context
-from nosqlsink.config import get_runtime
-from nosqlsink.errors import ConfigurationError
-from nosqlsink.models import EventKind, LogEvent, utcnow
-from nosqlsink.serialization import generate_ulid, sanitize_event
+from nosql_trace import context
+from nosql_trace.config import get_runtime
+from nosql_trace.errors import ConfigurationError
+from nosql_trace.models import EventKind, LogEvent, utcnow
+from nosql_trace.serialization import generate_ulid, sanitize_event
 
 
 def log_event(

@@ -1,11 +1,11 @@
 import threading
 import time
 
-from nosqlsink._internal.metrics import Metrics
-from nosqlsink.buffer.base import BufferBackend
-from nosqlsink.config import Config
-from nosqlsink.errors import DeliveryError
-from nosqlsink.sink.base import SinkBackend
+from nosql_trace._internal.metrics import Metrics
+from nosql_trace.buffer.base import BufferBackend
+from nosql_trace.config import Config
+from nosql_trace.errors import DeliveryError
+from nosql_trace.sink.base import SinkBackend
 
 _CIRCUIT_BREAKER_THRESHOLD = 5
 _CIRCUIT_BREAKER_COOLDOWN_S = 10.0
@@ -26,7 +26,7 @@ class FlushWorker:
     def start(self) -> None:
         if self._thread is not None:
             return
-        self._thread = threading.Thread(target=self._run, daemon=True, name="nosqlsink-flush-worker")
+        self._thread = threading.Thread(target=self._run, daemon=True, name="nosql_trace-flush-worker")
         self._thread.start()
 
     def notify_size_threshold(self) -> None:

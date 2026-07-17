@@ -1,10 +1,10 @@
 import contextvars
 
 _current_trace_id: contextvars.ContextVar[str | None] = contextvars.ContextVar(
-    "nosqlsink_trace_id", default=None
+    "nosql_trace_trace_id", default=None
 )
 _span_stack: contextvars.ContextVar[tuple[str, ...]] = contextvars.ContextVar(
-    "nosqlsink_span_stack", default=()
+    "nosql_trace_span_stack", default=()
 )
 
 

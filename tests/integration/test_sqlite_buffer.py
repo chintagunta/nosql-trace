@@ -1,8 +1,8 @@
 import os
 
-from nosqlsink.buffer.sqlite_buffer import SQLiteBuffer
-from nosqlsink.models import EventKind, LogEvent, utcnow
-from nosqlsink.serialization import generate_ulid
+from nosql_trace.buffer.sqlite_buffer import SQLiteBuffer
+from nosql_trace.models import EventKind, LogEvent, utcnow
+from nosql_trace.serialization import generate_ulid
 
 
 def make_event():
@@ -47,8 +47,8 @@ def test_crash_recovery_adopts_stale_process_file(tmp_path):
     import sqlite3
     import time as _time
 
-    from nosqlsink.buffer.sqlite_buffer import _SCHEMA
-    from nosqlsink.serialization import dumps_event
+    from nosql_trace.buffer.sqlite_buffer import _SCHEMA
+    from nosql_trace.serialization import dumps_event
 
     pattern = str(tmp_path / "buf_{pid}.db")
     stale_path = pattern.format(pid="99999")

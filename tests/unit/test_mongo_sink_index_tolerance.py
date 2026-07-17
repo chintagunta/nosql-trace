@@ -2,13 +2,13 @@ import mongomock
 import pytest
 from pymongo.errors import OperationFailure
 
-from nosqlsink.config import Config
-from nosqlsink.sink.mongo_sink import MongoSink
+from nosql_trace.config import Config
+from nosql_trace.sink.mongo_sink import MongoSink
 
 
 @pytest.fixture
 def sink(monkeypatch):
-    monkeypatch.setattr("nosqlsink.sink.mongo_sink.MongoClient", mongomock.MongoClient)
+    monkeypatch.setattr("nosql_trace.sink.mongo_sink.MongoClient", mongomock.MongoClient)
     config = Config(mongo_uri="mongodb://localhost/", db_name="testdb")
     s = MongoSink(config)
     yield s

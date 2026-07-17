@@ -3,8 +3,8 @@ import os
 import sqlite3
 import threading
 
-from nosqlsink.models import LogEvent
-from nosqlsink.serialization import dumps_event, loads_event
+from nosql_trace.models import LogEvent
+from nosql_trace.serialization import dumps_event, loads_event
 
 _SCHEMA = """
 PRAGMA journal_mode=WAL;

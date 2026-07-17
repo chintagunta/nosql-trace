@@ -9,7 +9,7 @@ import time
 
 import mongomock
 
-import nosqlsink
+import nosql_trace
 
 N_THREADS = 8
 DURATION_S = 3.0
@@ -18,19 +18,19 @@ DURATION_S = 3.0
 def worker(stop_at: float, counter: list[int], lock: threading.Lock) -> None:
     local_count = 0
     while time.time() < stop_at:
-        nosqlsink.log_event("tool_call", "bench", input={"i": local_count})
+        nosql_trace.log_event("tool_call", "bench", input={"i": local_count})
         local_count += 1
     with lock:
         counter[0] += local_count
 
 
 def main() -> None:
-    import nosqlsink.sink.mongo_sink as mongo_sink_module
+    import nosql_trace.sink.mongo_sink as mongo_sink_module
 
     mongo_sink_module.MongoClient = mongomock.MongoClient
 
     with tempfile.TemporaryDirectory() as tmp:
-        nosqlsink.configure(
+        nosql_trace.configure(
             mongo_uri="mongodb://localhost/",
             db_name="bench",
             buffer_path=f"{tmp}/buf_{{pid}}.db",

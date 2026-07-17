@@ -3,9 +3,9 @@ from decimal import Decimal
 import boto3
 from botocore.exceptions import ClientError
 
-from nosqlsink.config import Config
-from nosqlsink.errors import ConfigurationError, DeliveryError
-from nosqlsink.models import LogEvent
+from nosql_trace.config import Config
+from nosql_trace.errors import ConfigurationError, DeliveryError
+from nosql_trace.models import LogEvent
 
 _DYNAMO_BATCH_LIMIT = 25
 

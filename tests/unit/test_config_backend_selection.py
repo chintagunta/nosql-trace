@@ -1,7 +1,7 @@
 import pytest
 
-from nosqlsink.config import Config
-from nosqlsink.errors import ConfigurationError
+from nosql_trace.config import Config
+from nosql_trace.errors import ConfigurationError
 
 
 def test_mongodb_backend_keeps_original_defaults():

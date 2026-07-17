@@ -1,4 +1,4 @@
-# nosqlsink
+# nosql_trace
 
 **Durable, pluggable NoSQL log sink for agentic workflows.** Embed it in an
 agent process to record LLM calls, tool calls, and agent steps that survive
@@ -31,7 +31,7 @@ buffering, retry/backoff) is stdlib — no pydantic, no orjson, no retry library
 
 Agent runs produce a lot of ad-hoc logging: prompts, tool outputs,
 intermediate steps, errors — often megabytes of it, often right before a
-crash. `nosqlsink` gives you a single place to send that data that:
+crash. `nosql_trace` gives you a single place to send that data that:
 
 - **Never blocks the agent.** `log_event()` does dataclass-based validation
   and one local SQLite insert — no network round-trip, ever, on the calling
@@ -62,9 +62,9 @@ visualization. Just get the data into your NoSQL store of choice, safely.
 ## Install
 
 ```bash
-uv add nosqlsink
+uv add nosql_trace
 # or
-pip install nosqlsink
+pip install nosql_trace
 ```
 
 Requires Python 3.12+ and a reachable MongoDB or DynamoDB instance.
@@ -72,20 +72,20 @@ Requires Python 3.12+ and a reachable MongoDB or DynamoDB instance.
 ## Quickstart
 
 ```python
-import nosqlsink
+import nosql_trace
 
-nosqlsink.configure(
+nosql_trace.configure(
     mongo_uri="mongodb://localhost:27017",
-    db_name="nosqlsink_demo",
+    db_name="nosql_trace_demo",
 )
 
-with nosqlsink.span("run-agent", kind=nosqlsink.EventKind.AGENT_STEP):
-    nosqlsink.log_event("tool_call", "search_web", input={"q": "weather"})
+with nosql_trace.span("run-agent", kind=nosql_trace.EventKind.AGENT_STEP):
+    nosql_trace.log_event("tool_call", "search_web", input={"q": "weather"})
 
-nosqlsink.flush(timeout=5.0)
+nosql_trace.flush(timeout=5.0)
 ```
 
-After this runs, the `agent_logs` collection in `nosqlsink_demo` has two
+After this runs, the `agent_logs` collection in `nosql_trace_demo` has two
 documents: the `search_web` tool call and the `run-agent` span, with the
 tool call's `parent_span_id` equal to the span's `span_id`.
 
@@ -97,11 +97,11 @@ not fire reliably.
 ### Wrapping existing functions
 
 ```python
-@nosqlsink.traced()
+@nosql_trace.traced()
 def call_llm(prompt: str) -> str:
     ...
 
-@nosqlsink.traced("fetch_docs")
+@nosql_trace.traced("fetch_docs")
 def search_tool(query: str) -> list[dict]:
     ...
 ```
@@ -112,8 +112,8 @@ the wrapped function's `__qualname__` if you don't pass one.
 ### Recording an event without a span
 
 ```python
-nosqlsink.log_event(
-    nosqlsink.EventKind.LLM_CALL,
+nosql_trace.log_event(
+    nosql_trace.EventKind.LLM_CALL,
     "chat_completion",
     input={"messages": [...]},
     output={"text": "..."},
@@ -130,14 +130,14 @@ override.
 
 ```python
 # MongoDB (default) — also covers DocumentDB, Cosmos DB Mongo API, FerretDB
-nosqlsink.configure(
+nosql_trace.configure(
     backend="mongodb",           # default, can be omitted
     mongo_uri="mongodb://localhost:27017",
     db_name="my_app",
 )
 
 # AWS DynamoDB
-nosqlsink.configure(
+nosql_trace.configure(
     backend="dynamodb",
     dynamo_table_name="agent_logs",
     dynamo_region="us-east-1",   # optional; falls back to boto3's normal region resolution
@@ -182,7 +182,7 @@ worker, and lifecycle hooks are untouched by backend choice.
 ## Configuration
 
 ```python
-nosqlsink.configure(
+nosql_trace.configure(
     backend="mongodb",                  # "mongodb" (default) or "dynamodb"
 
     # mongodb (also covers Mongo-API-compatible flavors)
@@ -196,7 +196,7 @@ nosqlsink.configure(
     dynamo_endpoint_url=None,           # override for local DynamoDB / testing
 
     # local durable buffer
-    buffer_path="./.nosqlsink/buffer_{pid}.db",  # {pid} is filled in per process
+    buffer_path="./.nosql_trace/buffer_{pid}.db",  # {pid} is filled in per process
     max_buffer_bytes=512 * 1024 * 1024, # disk cap; oldest events evicted first beyond this
     max_field_bytes=None,               # per input/output field; defaults per backend if unset
     max_doc_bytes=None,                 # whole-record cap; defaults per backend if unset
@@ -325,7 +325,7 @@ DYNAMO_TEST_TABLE="agentlogs-it" AWS_REGION="us-east-1" uv run pytest tests/inte
 Project layout:
 
 ```text
-src/nosqlsink/
+src/nosql_trace/
 ├── __init__.py       # public API re-exports
 ├── api.py             # log_event(), span(), traced(), flush()
 ├── config.py           # Config dataclass, backend selection, configure()

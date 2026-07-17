@@ -5,7 +5,7 @@ from dataclasses import asdict
 from datetime import datetime, timezone
 from typing import Any
 
-from nosqlsink.models import EventKind, LogEvent
+from nosql_trace.models import EventKind, LogEvent
 
 _CROCKFORD_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 

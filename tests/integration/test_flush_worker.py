@@ -1,10 +1,10 @@
 import time
 
-from nosqlsink.config import Config
-from nosqlsink.errors import DeliveryError
-from nosqlsink.models import EventKind, LogEvent, utcnow
-from nosqlsink.serialization import generate_ulid
-from nosqlsink.worker.flush_worker import FlushWorker
+from nosql_trace.config import Config
+from nosql_trace.errors import DeliveryError
+from nosql_trace.models import EventKind, LogEvent, utcnow
+from nosql_trace.serialization import generate_ulid
+from nosql_trace.worker.flush_worker import FlushWorker
 
 
 def make_event():

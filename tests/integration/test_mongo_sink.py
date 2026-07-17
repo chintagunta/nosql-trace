@@ -1,15 +1,15 @@
 import mongomock
 import pytest
 
-from nosqlsink.config import Config
-from nosqlsink.models import EventKind, LogEvent, utcnow
-from nosqlsink.serialization import generate_ulid
-from nosqlsink.sink.mongo_sink import MongoSink
+from nosql_trace.config import Config
+from nosql_trace.models import EventKind, LogEvent, utcnow
+from nosql_trace.serialization import generate_ulid
+from nosql_trace.sink.mongo_sink import MongoSink
 
 
 @pytest.fixture
 def sink(monkeypatch):
-    monkeypatch.setattr("nosqlsink.sink.mongo_sink.MongoClient", mongomock.MongoClient)
+    monkeypatch.setattr("nosql_trace.sink.mongo_sink.MongoClient", mongomock.MongoClient)
     config = Config(mongo_uri="mongodb://localhost/", db_name="testdb")
     s = MongoSink(config)
     yield s

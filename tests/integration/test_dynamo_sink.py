@@ -2,10 +2,10 @@ import boto3
 import pytest
 from moto import mock_aws
 
-from nosqlsink.config import Config
-from nosqlsink.models import EventKind, LogEvent, utcnow
-from nosqlsink.serialization import generate_ulid
-from nosqlsink.sink.dynamo_sink import DynamoSink
+from nosql_trace.config import Config
+from nosql_trace.models import EventKind, LogEvent, utcnow
+from nosql_trace.serialization import generate_ulid
+from nosql_trace.sink.dynamo_sink import DynamoSink
 
 TABLE_NAME = "agentlogs-test"
 
@@ -74,7 +74,7 @@ def test_ensure_indexes_is_idempotent(sink):
 
 
 def test_ensure_indexes_raises_configuration_error_for_missing_table():
-    from nosqlsink.errors import ConfigurationError
+    from nosql_trace.errors import ConfigurationError
 
     config = Config(backend="dynamodb", dynamo_table_name="does-not-exist", dynamo_region="us-east-1")
     with mock_aws():

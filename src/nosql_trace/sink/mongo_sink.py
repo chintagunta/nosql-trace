@@ -1,10 +1,10 @@
 from pymongo import MongoClient
 from pymongo.errors import BulkWriteError, PyMongoError
 
-from nosqlsink._internal.metrics import Metrics
-from nosqlsink.config import Config
-from nosqlsink.errors import DeliveryError
-from nosqlsink.models import LogEvent
+from nosql_trace._internal.metrics import Metrics
+from nosql_trace.config import Config
+from nosql_trace.errors import DeliveryError
+from nosql_trace.models import LogEvent
 
 _TRANSIENT_ERROR_CODES = {
     6,  # HostUnreachable

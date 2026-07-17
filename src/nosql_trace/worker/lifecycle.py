@@ -1,7 +1,7 @@
 import atexit
 import signal
 
-from nosqlsink.worker.flush_worker import FlushWorker
+from nosql_trace.worker.flush_worker import FlushWorker
 
 _registered_signals: set[int] = set()
 

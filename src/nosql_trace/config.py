@@ -1,8 +1,8 @@
 from dataclasses import dataclass, field
 from typing import Literal
 
-from nosqlsink.errors import ConfigurationError
-from nosqlsink.models import DropCallback
+from nosql_trace.errors import ConfigurationError
+from nosql_trace.models import DropCallback
 
 _SUPPORTED_BACKENDS = ("mongodb", "dynamodb")
 
@@ -28,7 +28,7 @@ class Config:
     dynamo_endpoint_url: str | None = None
 
     # buffer
-    buffer_path: str = "./.nosqlsink/buffer_{pid}.db"
+    buffer_path: str = "./.nosql_trace/buffer_{pid}.db"
     max_buffer_bytes: int = 512 * 1024 * 1024
     max_field_bytes: int | None = None
     max_doc_bytes: int | None = None
@@ -95,18 +95,18 @@ def get_runtime() -> _Runtime:
 
 def _build_sink(config: Config):
     if config.backend == "dynamodb":
-        from nosqlsink.sink.dynamo_sink import DynamoSink
+        from nosql_trace.sink.dynamo_sink import DynamoSink
 
         return DynamoSink(config)
-    from nosqlsink.sink.mongo_sink import MongoSink
+    from nosql_trace.sink.mongo_sink import MongoSink
 
     return MongoSink(config)
 
 
 def configure(**kwargs) -> None:
-    from nosqlsink.buffer.sqlite_buffer import SQLiteBuffer
-    from nosqlsink.worker import lifecycle
-    from nosqlsink.worker.flush_worker import FlushWorker
+    from nosql_trace.buffer.sqlite_buffer import SQLiteBuffer
+    from nosql_trace.worker import lifecycle
+    from nosql_trace.worker.flush_worker import FlushWorker
 
     new_config = Config(**kwargs)
 

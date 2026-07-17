@@ -10,9 +10,9 @@ import time
 
 import mongomock
 
-import nosqlsink
-from nosqlsink.models import EventKind, LogEvent, utcnow
-from nosqlsink.serialization import dumps_event, generate_ulid
+import nosql_trace
+from nosql_trace.models import EventKind, LogEvent, utcnow
+from nosql_trace.serialization import dumps_event, generate_ulid
 
 N = 5000
 
@@ -34,12 +34,12 @@ def bench_serialization_only() -> list[float]:
 
 
 def bench_log_event_call_site() -> list[float]:
-    import nosqlsink.sink.mongo_sink as mongo_sink_module
+    import nosql_trace.sink.mongo_sink as mongo_sink_module
 
     mongo_sink_module.MongoClient = mongomock.MongoClient
 
     with tempfile.TemporaryDirectory() as tmp:
-        nosqlsink.configure(
+        nosql_trace.configure(
             mongo_uri="mongodb://localhost/",
             db_name="bench",
             buffer_path=f"{tmp}/buf_{{pid}}.db",
@@ -48,7 +48,7 @@ def bench_log_event_call_site() -> list[float]:
         latencies = []
         for _ in range(N):
             start = time.perf_counter()
-            nosqlsink.log_event("tool_call", "bench", input={"i": 1})
+            nosql_trace.log_event("tool_call", "bench", input={"i": 1})
             latencies.append((time.perf_counter() - start) * 1000)
         return latencies
 

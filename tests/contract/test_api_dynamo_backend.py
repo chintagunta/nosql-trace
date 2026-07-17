@@ -2,7 +2,7 @@ import boto3
 import pytest
 from moto import mock_aws
 
-import nosqlsink
+import nosql_trace
 
 TABLE_NAME = "agentlogs-contract-test"
 
@@ -21,17 +21,17 @@ def dynamo_env():
 
 
 def test_log_event_reaches_dynamodb_after_flush(tmp_path):
-    nosqlsink.configure(
+    nosql_trace.configure(
         backend="dynamodb",
         dynamo_table_name=TABLE_NAME,
         dynamo_region="us-east-1",
         buffer_path=str(tmp_path / "buf_{pid}.db"),
         flush_interval_s=100,
     )
-    event_id = nosqlsink.log_event("tool_call", "search", input={"q": "x"})
-    nosqlsink.flush(timeout=5.0)
+    event_id = nosql_trace.log_event("tool_call", "search", input={"q": "x"})
+    nosql_trace.flush(timeout=5.0)
 
-    from nosqlsink.config import get_runtime
+    from nosql_trace.config import get_runtime
 
     item = get_runtime().sink._table.get_item(Key={"id": event_id}).get("Item")
     assert item is not None
@@ -39,7 +39,7 @@ def test_log_event_reaches_dynamodb_after_flush(tmp_path):
 
 
 def test_oversized_output_uses_dynamo_defaults_not_mongo_defaults(tmp_path):
-    nosqlsink.configure(
+    nosql_trace.configure(
         backend="dynamodb",
         dynamo_table_name=TABLE_NAME,
         dynamo_region="us-east-1",
@@ -49,10 +49,10 @@ def test_oversized_output_uses_dynamo_defaults_not_mongo_defaults(tmp_path):
     # 100KB payload: under Mongo's default 64KB-field/512KB-doc guardrail
     # would still trip Mongo's field limit, but well over Dynamo's smaller
     # 32KB-field default -- proving the Dynamo-specific default is applied.
-    event_id = nosqlsink.log_event("tool_call", "big", output={"data": "x" * 100_000})
-    nosqlsink.flush(timeout=5.0)
+    event_id = nosql_trace.log_event("tool_call", "big", output={"data": "x" * 100_000})
+    nosql_trace.flush(timeout=5.0)
 
-    from nosqlsink.config import get_runtime
+    from nosql_trace.config import get_runtime
 
     item = get_runtime().sink._table.get_item(Key={"id": event_id}).get("Item")
     assert item is not None
@@ -60,7 +60,7 @@ def test_oversized_output_uses_dynamo_defaults_not_mongo_defaults(tmp_path):
 
 
 def test_log_event_never_raises_on_delivery_failure(tmp_path, monkeypatch):
-    nosqlsink.configure(
+    nosql_trace.configure(
         backend="dynamodb",
         dynamo_table_name=TABLE_NAME,
         dynamo_region="us-east-1",
@@ -69,12 +69,12 @@ def test_log_event_never_raises_on_delivery_failure(tmp_path, monkeypatch):
         backoff_base_s=0.001,
         backoff_max_s=0.005,
     )
-    from nosqlsink.config import get_runtime
+    from nosql_trace.config import get_runtime
 
     def broken_write(events):
         raise RuntimeError("simulated outage")
 
     monkeypatch.setattr(get_runtime().sink, "write", broken_write)
-    event_id = nosqlsink.log_event("tool_call", "search")
+    event_id = nosql_trace.log_event("tool_call", "search")
     assert event_id
-    nosqlsink.flush(timeout=1.0)
+    nosql_trace.flush(timeout=1.0)

@@ -1,5 +1,5 @@
 class AgentLogError(Exception):
-    """Base class for all nosqlsink errors."""
+    """Base class for all nosql_trace errors."""
 
 
 class ConfigurationError(AgentLogError):

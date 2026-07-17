@@ -1,6 +1,6 @@
 from typing import Protocol
 
-from nosqlsink.models import LogEvent
+from nosql_trace.models import LogEvent
 
 
 class BufferBackend(Protocol):

@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Callable
 
-from nosqlsink.errors import AgentLogError
+from nosql_trace.errors import AgentLogError
 
 
 class EventKind(str, Enum):

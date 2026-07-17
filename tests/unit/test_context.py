@@ -1,4 +1,4 @@
-from nosqlsink import context
+from nosql_trace import context
 
 
 def test_span_stack_push_pop():

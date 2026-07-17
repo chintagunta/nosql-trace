@@ -1,7 +1,7 @@
 import re
 
-from nosqlsink.models import EventKind, LogEvent, utcnow
-from nosqlsink.serialization import dumps_event, generate_ulid, loads_event
+from nosql_trace.models import EventKind, LogEvent, utcnow
+from nosql_trace.serialization import dumps_event, generate_ulid, loads_event
 
 _ULID_RE = re.compile(r"^[0-9A-HJKMNP-TV-Z]{26}$")
 

@@ -1,7 +1,7 @@
 import pytest
 
-from nosqlsink.errors import AgentLogError
-from nosqlsink.models import EventKind, LogEvent, utcnow
+from nosql_trace.errors import AgentLogError
+from nosql_trace.models import EventKind, LogEvent, utcnow
 
 
 def make_event(**overrides):

@@ -1,5 +1,5 @@
-from nosqlsink.models import EventKind, LogEvent, utcnow
-from nosqlsink.serialization import generate_ulid, sanitize_event
+from nosql_trace.models import EventKind, LogEvent, utcnow
+from nosql_trace.serialization import generate_ulid, sanitize_event
 
 
 def make_event(**overrides):
