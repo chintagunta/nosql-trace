@@ -1,6 +1,9 @@
 # nosql_trace
 
 [![PyPI](https://img.shields.io/pypi/v/nosql-trace)](https://pypi.org/project/nosql-trace/)
+[![Docs](https://readthedocs.org/projects/nosql-trace/badge/?version=latest)](https://nosql-trace.readthedocs.io/en/latest/?badge=latest)
+
+Full documentation: **https://nosql-trace.readthedocs.io/**
 
 **Durable, pluggable NoSQL log sink for agentic workflows.** Embed it in an
 agent process to record LLM calls, tool calls, and agent steps that survive
