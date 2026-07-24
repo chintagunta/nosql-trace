@@ -29,7 +29,7 @@ def main() -> None:
 
     mongo_sink_module.MongoClient = mongomock.MongoClient
 
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         nosql_trace.configure(
             mongo_uri="mongodb://localhost/",
             db_name="bench",

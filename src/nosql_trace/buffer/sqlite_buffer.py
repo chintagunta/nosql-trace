@@ -1,10 +1,47 @@
 import glob
+import logging
 import os
 import sqlite3
 import threading
+import time
 
 from nosql_trace.models import LogEvent
 from nosql_trace.serialization import dumps_event, loads_event
+
+_logger = logging.getLogger("nosql_trace")
+
+_STALE_UNPARSEABLE_AGE_S = 3600.0
+
+
+def _pid_alive(pid: int) -> bool:
+    if os.name == "nt":
+        import ctypes
+
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        handle = ctypes.windll.kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if handle:
+            ctypes.windll.kernel32.CloseHandle(handle)
+            return True
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True  # exists, just owned by another user
+    except OSError:
+        return False
+    return True
+
+
+def _extract_pid_str(path_pattern: str, stale_path: str) -> str | None:
+    prefix, _, suffix = os.path.basename(path_pattern).partition("{pid}")
+    basename = os.path.basename(stale_path)
+    if not basename.startswith(prefix):
+        return None
+    if suffix and not basename.endswith(suffix):
+        return None
+    return basename[len(prefix): len(basename) - len(suffix)] if suffix else basename[len(prefix):]
 
 _SCHEMA = """
 PRAGMA journal_mode=WAL;
@@ -33,10 +70,24 @@ CREATE TABLE IF NOT EXISTS dead_letter (
 
 
 class SQLiteBuffer:
-    def __init__(self, path_pattern: str, *, max_buffer_bytes: int, on_drop=None):
+    def __init__(
+        self,
+        path_pattern: str,
+        *,
+        max_buffer_bytes: int,
+        on_drop=None,
+        durable_push: bool = False,
+        commit_batch_size: int = 200,
+    ):
         self._path = path_pattern.format(pid=os.getpid())
         self._max_buffer_bytes = max_buffer_bytes
         self._on_drop = on_drop
+        self._durable_push = durable_push
+        self._commit_batch_size = commit_batch_size
+        self._staged: list[tuple[str, bytes, float]] = []
+        self._staged_lock = threading.Lock()
+        self.notify_size_threshold_cb = None
+        self.size_threshold: int | None = None
         os.makedirs(os.path.dirname(self._path) or ".", exist_ok=True)
         self._lock = threading.Lock()
         self._conn = sqlite3.connect(self._path, check_same_thread=False)
@@ -51,19 +102,42 @@ class SQLiteBuffer:
         for stale_path in glob.glob(pattern):
             if os.path.abspath(stale_path) == os.path.abspath(self._path):
                 continue
+            pid_str = _extract_pid_str(path_pattern, stale_path)
+            if pid_str is not None and pid_str.isdigit():
+                if _pid_alive(int(pid_str)):
+                    continue  # sibling still running; not ours to touch
+            else:
+                try:
+                    age = time.time() - os.path.getmtime(stale_path)
+                except OSError:
+                    continue
+                if age <= _STALE_UNPARSEABLE_AGE_S:
+                    continue  # unparseable pid: only claim once clearly abandoned
             try:
                 stale_conn = sqlite3.connect(stale_path)
                 stale_conn.executescript(_SCHEMA)
-                rows = stale_conn.execute(
+                pending_rows = stale_conn.execute(
                     "SELECT id, payload, created_at, attempts FROM pending_logs ORDER BY seq"
                 ).fetchall()
+                dead_letter_rows = stale_conn.execute(
+                    "SELECT id, payload, created_at, attempts, error_reason FROM dead_letter ORDER BY seq"
+                ).fetchall()
                 with self._lock:
-                    for row_id, payload, created_at, attempts in rows:
+                    for row_id, payload, created_at, attempts in pending_rows:
                         try:
                             self._conn.execute(
                                 "INSERT OR IGNORE INTO pending_logs (id, payload, created_at, attempts) "
                                 "VALUES (?, ?, ?, ?)",
                                 (row_id, payload, created_at, attempts),
+                            )
+                        except sqlite3.Error:
+                            continue
+                    for row_id, payload, created_at, attempts, error_reason in dead_letter_rows:
+                        try:
+                            self._conn.execute(
+                                "INSERT INTO dead_letter (id, payload, created_at, attempts, error_reason) "
+                                "VALUES (?, ?, ?, ?, ?)",
+                                (row_id, payload, created_at, attempts, error_reason),
                             )
                         except sqlite3.Error:
                             continue
@@ -79,21 +153,76 @@ class SQLiteBuffer:
                 continue
 
     def push(self, event: LogEvent) -> None:
-        import time
-
-        payload = dumps_event(event)
-        with self._lock:
-            self._conn.execute(
-                "INSERT INTO pending_logs (id, payload, created_at) VALUES (?, ?, ?)",
-                (event.id, payload, time.time()),
+        payload = getattr(event, "_cached_payload", None)
+        if payload is None:
+            payload = dumps_event(event)
+        should_notify = False
+        if self._durable_push:
+            with self._lock:
+                self._conn.execute(
+                    "INSERT INTO pending_logs (id, payload, created_at) VALUES (?, ?, ?)",
+                    (event.id, payload, time.time()),
+                )
+                self._conn.commit()
+                self._push_count += 1
+                if self._push_count % 100 == 0:
+                    self._enforce_cap_locked()
+                if self.size_threshold is not None:
+                    should_notify = self._pending_count_locked() >= self.size_threshold
+        else:
+            # Uses a dedicated lock guarding only the in-memory deque, never
+            # the sqlite connection lock, so push() can never block behind a
+            # worker-thread commit in progress -- the crux of the p99 <100us
+            # budget (FR-011, research R6).
+            with self._staged_lock:
+                self._staged.append((event.id, payload, time.time()))
+                staged_len = len(self._staged)
+            should_notify = staged_len >= self._commit_batch_size or (
+                self.size_threshold is not None and staged_len >= self.size_threshold
             )
-            self._conn.commit()
-            self._push_count += 1
-            if self._push_count % 100 == 0:
-                self.enforce_cap()
+        if should_notify and self.notify_size_threshold_cb is not None:
+            self.notify_size_threshold_cb()
+
+    def _pending_count_locked(self) -> int:
+        """Assumes self._lock is already held."""
+        (count,) = self._conn.execute("SELECT COUNT(*) FROM pending_logs").fetchone()
+        with self._staged_lock:
+            return count + len(self._staged)
+
+    def _take_staged_batch(self) -> list[tuple[str, bytes, float]]:
+        with self._staged_lock:
+            if not self._staged:
+                return []
+            batch = self._staged
+            self._staged = []
+            return batch
+
+    def _commit_staged_locked(self, batch: list[tuple[str, bytes, float]]) -> None:
+        """Assumes self._lock is already held."""
+        if not batch:
+            return
+        self._conn.executemany(
+            "INSERT INTO pending_logs (id, payload, created_at) VALUES (?, ?, ?)",
+            batch,
+        )
+        self._conn.commit()
+        self._push_count += len(batch)
+        self._enforce_cap_locked()
+
+    def drain_staged(self) -> None:
+        """Commits any memory-only staged events into pending_logs in one
+        batched transaction (FR-011, research R6). Safe to call whether or
+        not there is anything staged."""
+        batch = self._take_staged_batch()
+        if not batch:
+            return
+        with self._lock:
+            self._commit_staged_locked(batch)
 
     def pop_batch(self, limit: int) -> list[tuple[int, LogEvent]]:
+        batch = self._take_staged_batch()
         with self._lock:
+            self._commit_staged_locked(batch)
             rows = self._conn.execute(
                 "SELECT seq, payload FROM pending_logs ORDER BY seq LIMIT ?", (limit,)
             ).fetchall()
@@ -155,18 +284,18 @@ class SQLiteBuffer:
 
     def size(self) -> int:
         with self._lock:
-            (count,) = self._conn.execute("SELECT COUNT(*) FROM pending_logs").fetchone()
-        return count
+            return self._pending_count_locked()
 
     def oldest_pending_age_s(self) -> float | None:
-        import time
-
         with self._lock:
             row = self._conn.execute("SELECT MIN(created_at) FROM pending_logs").fetchone()
-        oldest = row[0] if row else None
-        if oldest is None:
+            db_oldest = row[0] if row else None
+            with self._staged_lock:
+                staged_oldest = self._staged[0][2] if self._staged else None
+        candidates = [t for t in (db_oldest, staged_oldest) if t is not None]
+        if not candidates:
             return None
-        return time.time() - oldest
+        return time.time() - min(candidates)
 
     def dead_letter_snapshot(self) -> list[dict]:
         with self._lock:
@@ -212,24 +341,38 @@ class SQLiteBuffer:
         return requeued
 
     def enforce_cap(self) -> None:
+        with self._lock:
+            self._enforce_cap_locked()
+
+    def _enforce_cap_locked(self) -> None:
+        """Assumes self._lock is already held by the caller; uses raw SQL
+        (no calls to public locking methods) to avoid re-acquiring the
+        non-reentrant lock (FR-001, research R1)."""
         try:
             file_size = os.path.getsize(self._path)
         except OSError:
             return
         if file_size <= self._max_buffer_bytes:
             return
-        with self._lock:
-            rows = self._conn.execute(
-                "SELECT seq FROM pending_logs ORDER BY seq LIMIT 1000"
-            ).fetchall()
+        rows = self._conn.execute(
+            "SELECT seq, id, payload FROM pending_logs ORDER BY seq LIMIT 1000"
+        ).fetchall()
         if not rows:
             return
         seqs = [r[0] for r in rows]
-        events = self.pop_batch(len(seqs))
-        self.ack(seqs)
+        placeholders = ",".join("?" * len(seqs))
+        self._conn.execute(f"DELETE FROM pending_logs WHERE seq IN ({placeholders})", seqs)
+        self._conn.commit()
+        _logger.warning("nosql_trace: buffer cap exceeded, dropping %d event(s)", len(rows))
         if self._on_drop:
-            for _, event in events:
-                self._on_drop(event, "buffer_cap_exceeded")
+            for _, row_id, payload in rows:
+                self._on_drop(loads_event(payload), "buffer_cap_exceeded")
+
+    def file_size_bytes(self) -> int:
+        try:
+            return os.path.getsize(self._path)
+        except OSError:
+            return 0
 
     def close(self) -> None:
         with self._lock:

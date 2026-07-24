@@ -22,6 +22,7 @@ pydantic-ai = ["pydantic-ai>=0.0.30"]
 [dependency-groups]
 dev = [
     "pytest>=8.0",
+    "pytest-timeout>=2.3",
     "mongomock>=4.1",
     "moto[dynamodb]>=5.0",
 ]

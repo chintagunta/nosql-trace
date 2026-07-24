@@ -1,6 +1,12 @@
+import logging
+
+logging.getLogger("nosql_trace").addHandler(logging.NullHandler())
+
 from nosql_trace.api import (
     export_dead_letters,
     flush,
+    get_trace,
+    list_traces,
     log_event,
     log_llm,
     replay,
@@ -25,6 +31,8 @@ __all__ = [
     "replay",
     "replay_errors",
     "export_dead_letters",
+    "get_trace",
+    "list_traces",
     "EventKind",
     "LogEvent",
     "LLMUsage",

@@ -11,6 +11,8 @@ class Metrics:
         self.flushed = 0
         self.failed = 0
         self.dropped = 0
+        self.retries = 0
+        self.index_failures = 0
 
     def inc_queued(self, n: int = 1) -> None:
         with self._lock:
@@ -28,6 +30,14 @@ class Metrics:
         with self._lock:
             self.dropped += n
 
+    def inc_retries(self, n: int = 1) -> None:
+        with self._lock:
+            self.retries += n
+
+    def inc_index_failures(self, n: int = 1) -> None:
+        with self._lock:
+            self.index_failures += n
+
     def snapshot(self) -> dict[str, int]:
         with self._lock:
             return {
@@ -35,4 +45,6 @@ class Metrics:
                 "flushed": self.flushed,
                 "failed": self.failed,
                 "dropped": self.dropped,
+                "retries": self.retries,
+                "index_failures": self.index_failures,
             }

@@ -64,5 +64,43 @@ class MongoSink:
             except PyMongoError:
                 self._metrics.inc_dropped()
 
+    def read_trace(self, trace_id: str) -> list[dict]:
+        docs = self._collection.find({"trace_id": trace_id}).sort("ts", 1)
+        return [_from_mongo_doc(d) for d in docs]
+
+    def list_traces(
+        self, *, tenant_id: str | None = None, session_id: str | None = None, limit: int = 100
+    ) -> list[dict]:
+        match: dict = {}
+        if tenant_id is not None:
+            match["tenant_id"] = tenant_id
+        if session_id is not None:
+            match["session_id"] = session_id
+        pipeline = [
+            *([{"$match": match}] if match else []),
+            {"$sort": {"ts": -1}},
+            {
+                "$group": {
+                    "_id": "$trace_id",
+                    "trace_id": {"$first": "$trace_id"},
+                    "tenant_id": {"$first": "$tenant_id"},
+                    "session_id": {"$first": "$session_id"},
+                    "last_ts": {"$first": "$ts"},
+                }
+            },
+            {"$sort": {"last_ts": -1}},
+            {"$limit": limit},
+        ]
+        results = list(self._collection.aggregate(pipeline))
+        for r in results:
+            r.pop("_id", None)
+        return results
+
     def close(self) -> None:
         self._client.close()
+
+
+def _from_mongo_doc(doc: dict) -> dict:
+    doc = dict(doc)
+    doc["id"] = doc.pop("_id")
+    return doc

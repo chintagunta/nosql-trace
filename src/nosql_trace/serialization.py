@@ -50,27 +50,33 @@ def _field_bytes(value: dict | None) -> int:
     return len(json.dumps(value, default=_json_default).encode("utf-8"))
 
 
-def _doc_bytes(event: LogEvent) -> int:
-    return len(dumps_event(event))
-
-
 def sanitize_event(event: LogEvent, max_field_bytes: int, max_doc_bytes: int) -> LogEvent:
     """Enforces per-field and per-doc size guardrails in place, mutating
     and returning the same event. Runs before the event reaches the buffer
-    (spec Section 3) so oversized payloads never bloat SQLite either."""
+    (spec Section 3) so oversized payloads never bloat SQLite either.
+
+    Caches the final dumps_event() payload as event._cached_payload so
+    SQLiteBuffer.push() can reuse it instead of re-serializing the whole
+    event a second time on the hot path (FR-011 p99 budget)."""
     for attr in ("input", "output"):
         value = getattr(event, attr)
         size = _field_bytes(value)
         if size > max_field_bytes:
             raw = json.dumps(value, default=_json_default)
-            truncated = raw[:max_field_bytes]
+            # Byte-slice + decode(errors="ignore"), not a character slice, so
+            # a multibyte codepoint straddling the cut point is dropped
+            # rather than corrupting the stored string (FR-008, research R7).
+            truncated = raw.encode("utf-8")[:max_field_bytes].decode("utf-8", errors="ignore")
             setattr(event, attr, {"_truncated_value": truncated})
             event.metadata["_truncated"] = True
             event.metadata["_original_bytes"] = size
 
-    if _doc_bytes(event) > max_doc_bytes:
+    payload = dumps_event(event)
+    if len(payload) > max_doc_bytes:
         event.input = None
         event.output = None
         event.metadata["_dropped"] = True
+        payload = dumps_event(event)
 
+    event._cached_payload = payload
     return event

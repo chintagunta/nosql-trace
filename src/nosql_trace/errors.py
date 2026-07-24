@@ -1,3 +1,12 @@
+import re
+
+_URI_USERINFO_RE = re.compile(r"://[^@/\s]+@")
+
+
+def _redact_uri_userinfo(message: str) -> str:
+    return _URI_USERINFO_RE.sub("://***@", message)
+
+
 class AgentLogError(Exception):
     """Base class for all nosql_trace errors."""
 
@@ -13,5 +22,5 @@ class DeliveryError(AgentLogError):
     to application code."""
 
     def __init__(self, message: str, *, transient: bool):
-        super().__init__(message)
+        super().__init__(_redact_uri_userinfo(message))
         self.transient = transient
