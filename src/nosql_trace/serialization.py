@@ -5,7 +5,7 @@ from dataclasses import asdict
 from datetime import datetime, timezone
 from typing import Any
 
-from nosql_trace.models import EventKind, LogEvent
+from nosql_trace.models import EventKind, LLMUsage, LogEvent
 
 _CROCKFORD_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
@@ -39,6 +39,8 @@ def loads_event(payload: bytes) -> LogEvent:
     data["kind"] = EventKind(data["kind"])
     ts = data["ts"]
     data["ts"] = datetime.fromisoformat(ts) if isinstance(ts, str) else ts
+    if data.get("llm_usage") is not None:
+        data["llm_usage"] = LLMUsage(**data["llm_usage"])
     return LogEvent(**data)
 
 

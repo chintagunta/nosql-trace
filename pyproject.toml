@@ -1,7 +1,7 @@
 [project]
 name = "nosql-trace"
 version = "0.1.0"
-description = "Durable, pluggable NoSQL log sink for agentic workflows (MongoDB, DynamoDB, and Mongo-API-compatible flavors)"
+description = "Durable, pluggable NoSQL log sink for agentic workflows (MongoDB, DynamoDB, and Mongo-API-compatible flavors), with identity/cost tracking and opt-in SDK auto-instrumentation"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
@@ -9,6 +9,15 @@ dependencies = [
     "pymongo>=4.9",
     "boto3>=1.34",
 ]
+
+[project.optional-dependencies]
+openai = ["openai>=1.0"]
+anthropic = ["anthropic>=0.25"]
+langchain = ["langchain-core>=0.2"]
+crewai = ["crewai>=0.30"]
+agno = ["agno>=1.0"]
+llama-index = ["llama-index-core>=0.10"]
+pydantic-ai = ["pydantic-ai>=0.0.30"]
 
 [dependency-groups]
 dev = [

@@ -53,6 +53,7 @@ class MongoSink:
         index_specs = [
             ([("trace_id", 1), ("ts", 1)], {}),
             ([("kind", 1), ("ts", 1)], {}),
+            ([("tenant_id", 1), ("session_id", 1), ("ts", 1)], {}),
         ]
         if self._config.ttl_seconds is not None:
             index_specs.append(("ts", {"expireAfterSeconds": self._config.ttl_seconds}))
