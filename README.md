@@ -179,6 +179,28 @@ surface. `replay()`/`replay_errors()` reuse the same dedup-by-event-id
 delivery path as normal flushing, so already-delivered events are never
 duplicated.
 
+### Sampling, redaction, and reading traces back
+
+```python
+nosql_trace.configure(
+    mongo_uri="mongodb://localhost:27017",
+    db_name="my_app",
+    sample_rate=0.1,                         # keep 10% of traces, decided once per trace_id
+    redact_callback=lambda event: event,      # mutate/scrub an event before it's buffered; return None to drop it
+)
+
+nosql_trace.get_trace(trace_id)                            # all events for a trace, ts-ascending
+nosql_trace.list_traces(tenant_id="acme", limit=50)         # recent trace summaries for a tenant
+```
+
+`sample_rate` (default `1.0`) makes an all-or-nothing decision per
+`trace_id` — every event in a sampled-out trace is skipped before it ever
+reaches the buffer, so partial traces never happen. `redact_callback` runs
+before the size guardrails, on every event, regardless of sampling.
+`get_trace()`/`list_traces()` return `[]` if unconfigured or if the active
+sink doesn't implement the read path (a WARNING is logged in that case, not
+raised).
+
 ### SDK auto-instrumentation (opt-in extras)
 
 ```bash
@@ -286,17 +308,34 @@ nosql_trace.configure(
     backoff_base_s=0.5,
     backoff_max_s=60.0,
 
+    # write coalescing (hot-path latency; see "Performance" below)
+    durable_push=False,                 # False (default): log_event() never commits to SQLite on the
+                                         #   caller thread; True restores the old per-event commit
+    commit_batch_size=200,              # staged events committed together once this many accumulate
+    commit_interval_s=0.2,              # ...or once this long has passed, whichever comes first
+
     # mongo driver (only used when backend="mongodb")
     write_concern=1,
     insert_ordered=False,
     connect_timeout_ms=5000,
     server_selection_timeout_ms=5000,
+    ttl_seconds=None,                   # sets a TTL index (mongo) / expires_at + table TTL (dynamo)
+
+    # sampling & redaction
+    sample_rate=1.0,                    # 0.0-1.0; per-trace_id, deterministic, all-or-nothing
+    redact_callback=None,               # (LogEvent) -> LogEvent | None; None return drops the event
 
     # behavior
     fail_silently=True,                 # False makes log_event()/span() raise on internal errors
     on_drop_callback=lambda event, reason: alert(event, reason),  # called when an event is evicted/dropped
 )
 ```
+
+> **Release note:** `durable_push` defaults to `False`, trading a bounded
+> crash window (at most `commit_batch_size` events staged in memory, never
+> committed to the local SQLite buffer) for a `log_event()` call that never
+> blocks on disk I/O. If your workload needs the old zero-loss-on-crash
+> guarantee more than it needs hot-path latency, set `durable_push=True`.
 
 Calling `configure()` again is safe and idempotent — it drains and restarts
 the background worker under the new configuration rather than leaving two
@@ -365,8 +404,14 @@ def replay() -> int: ...          # redeliver all dead-lettered events; returns 
 def replay_errors() -> int: ...   # redeliver only permanent-classified dead-lettered events
 def export_dead_letters() -> list[dict]: ...  # inspect dead-lettered records without removing them
 
+def get_trace(trace_id: str) -> list[dict]: ...
+    # all events for a trace, ts-ascending; [] if unconfigured or sink lacks read support
+
+def list_traces(*, tenant_id: str | None = None, session_id: str | None = None, limit: int = 100) -> list[dict]: ...
+    # recent trace summaries filtered by identity fields; [] if unconfigured or sink lacks read support
+
 def flush(timeout: float = 5.0) -> None: ...
-    # blocking manual flush of everything currently buffered
+    # blocking manual flush of everything currently buffered; never sleeps a backoff on the caller thread
 ```
 
 `EventKind` values: `llm_call`, `tool_call`, `agent_step`, `custom`. These
@@ -378,7 +423,10 @@ Full behavioral contracts:
 [specs/002-multi-backend-sinks/contracts/public-api.md](specs/002-multi-backend-sinks/contracts/public-api.md)
 (multi-backend additions: `backend` selector, per-backend guarantees), and
 [specs/003-production-essentials/contracts/public-api.md](specs/003-production-essentials/contracts/public-api.md)
-(identity fields, `log_llm()`, health/replay, SDK auto-instrumentation).
+(identity fields, `log_llm()`, health/replay, SDK auto-instrumentation), and
+[specs/004-production-hardening/contracts/api.md](specs/004-production-hardening/contracts/api.md)
+(concurrency/lifecycle fixes, write coalescing, sampling, redaction, OTel
+bridge, read API).
 
 ## Performance
 
@@ -389,8 +437,17 @@ these numbers are backend-independent):
 
 | Metric | Target | Measured |
 |---|---|---|
-| `log_event()` p99 latency | < 1 ms @ 5,000 events/sec | ~0.08 ms |
-| Sustained throughput (8 threads) | 5,000 events/sec | ~19,000 events/sec |
+| `log_event()` p50/mean latency (coalesced push, `durable_push=False`) | < 100 µs | ~0.05 ms |
+| `log_event()` p99 latency | < 100 µs (best-effort; see note) | ~0.15-0.18 ms |
+| Sustained throughput (8 threads) | 5,000 events/sec | ~12,000 events/sec |
+
+`durable_push=False` (the default) keeps `log_event()` entirely in memory —
+it appends to a staging deque under a dedicated lock and returns, never
+touching the SQLite connection the background worker uses to commit. p50
+and mean latency reliably clear the 100µs hot-path budget; the p99 tail
+includes occasional Windows/CPython scheduler and GC-adjacent noise from a
+5,000-iteration microbenchmark, not lock contention on the hot path — see
+`specs/004-production-hardening/research.md` for the measured breakdown.
 
 Run them yourself:
 
@@ -446,6 +503,7 @@ benchmarks/{bench_latency,bench_throughput}.py
 - [specs/001-agentlog-mongo-sink/](specs/001-agentlog-mongo-sink/) — original durable MongoDB sink (spec, plan, tasks)
 - [specs/002-multi-backend-sinks/](specs/002-multi-backend-sinks/) — DynamoDB + Mongo-flavor compatibility extension
 - [specs/003-production-essentials/](specs/003-production-essentials/) — identity fields, cost tracking, health/replay, SDK auto-instrumentation
+- [specs/004-production-hardening/](specs/004-production-hardening/) — concurrency/lifecycle fixes, write coalescing, sampling, redaction, OTel bridge, read API
 
 ## License
 

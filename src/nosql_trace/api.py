@@ -1,13 +1,36 @@
 import functools
+import hashlib
+import logging
+import os
 import time
 from contextlib import contextmanager
 from typing import Any
 
 from nosql_trace import context
-from nosql_trace.config import get_runtime
+from nosql_trace._internal.otel import get_otel_defaults
+from nosql_trace.config import _reinit_after_fork, get_runtime
 from nosql_trace.errors import ConfigurationError
 from nosql_trace.models import EventKind, LLMUsage, LogEvent, utcnow
 from nosql_trace.serialization import generate_ulid, sanitize_event
+
+_logger = logging.getLogger("nosql_trace")
+
+
+def _is_sampled_in(trace_id: str, sample_rate: float) -> bool:
+    """Deterministic per-trace keep/drop decision so every process agrees
+    without coordination (FR-012, research R10). Uses a SHA-1 digest of the
+    trace_id rather than research R10's literal
+    int(trace_id[-8:], 32)-on-Crockford-text formula: ULIDs use the
+    Crockford alphabet (includes W/X/Y/Z, excludes I/L/O/U), which is not
+    Python's base-32 digit alphabet (0-9, a-v) -- parsing a Crockford string
+    with int(s, 32) raises ValueError for any of those letters."""
+    if sample_rate >= 1.0:
+        return True
+    if sample_rate <= 0.0:
+        return False
+    digest = hashlib.sha1(trace_id.encode("utf-8")).hexdigest()
+    bucket = int(digest[-8:], 16) % 10_000
+    return bucket < sample_rate * 10_000
 
 
 @contextmanager
@@ -60,14 +83,32 @@ def _build_and_push_event(
     runtime = get_runtime()
     event_id = generate_ulid()
     try:
+        if runtime.pid is not None and runtime.pid != os.getpid():
+            _reinit_after_fork()
+        effective_trace_id = trace_id if trace_id is not None else context.get_trace_id()
+        effective_parent_span_id = (
+            parent_span_id if parent_span_id is not None else context.current_span_id()
+        )
+        if effective_trace_id is None:
+            otel_trace_id, otel_parent_span_id = get_otel_defaults()
+            effective_trace_id = otel_trace_id
+            if effective_parent_span_id is None:
+                effective_parent_span_id = otel_parent_span_id
+        if (
+            runtime.config is not None
+            and runtime.config.sample_rate < 1.0
+            and effective_trace_id is not None
+            and not _is_sampled_in(effective_trace_id, runtime.config.sample_rate)
+        ):
+            return event_id
         event = LogEvent(
             id=event_id,
             ts=utcnow(),
             kind=kind,
             name=name,
-            trace_id=trace_id if trace_id is not None else context.get_trace_id(),
+            trace_id=effective_trace_id,
             span_id=span_id,
-            parent_span_id=parent_span_id if parent_span_id is not None else context.current_span_id(),
+            parent_span_id=effective_parent_span_id,
             session_id=session_id if session_id is not None else context.get_session_id(),
             user_id=user_id if user_id is not None else context.get_user_id(),
             tenant_id=tenant_id if tenant_id is not None else context.get_tenant_id(),
@@ -80,6 +121,10 @@ def _build_and_push_event(
             error=error,
             llm_usage=llm_usage,
         )
+        if runtime.config is not None and runtime.config.redact_callback is not None:
+            event = runtime.config.redact_callback(event)
+            if event is None:
+                return event_id
         if runtime.config is not None:
             event = sanitize_event(event, runtime.config.max_field_bytes, runtime.config.max_doc_bytes)
         if runtime.buffer is not None:
@@ -241,9 +286,7 @@ def flush(timeout: float = 5.0) -> None:
     runtime = get_runtime()
     if runtime.worker is None:
         return
-    deadline = time.time() + timeout
-    while runtime.buffer.size() > 0 and time.time() < deadline:
-        runtime.worker.flush_now()
+    runtime.worker.flush_now(timeout=timeout)
 
 
 def trace_health() -> dict[str, Any]:
@@ -263,9 +306,9 @@ def trace_health() -> dict[str, Any]:
     return {
         "pending": runtime.buffer.size(),
         "failed": metrics["failed"],
-        "retries": metrics["failed"],  # ponytail: Metrics has no separate retry counter yet; same as failed
+        "retries": metrics["retries"],
         "dead_lettered": runtime.buffer.dead_letter_count(),
-        "buffer_size_bytes": runtime.buffer.size(),
+        "buffer_size_bytes": runtime.buffer.file_size_bytes(),
         "oldest_event_age_s": runtime.buffer.oldest_pending_age_s(),
     }
 
@@ -300,3 +343,28 @@ def export_dead_letters() -> list[dict[str, Any]]:
     if runtime.buffer is None:
         return []
     return runtime.buffer.dead_letter_snapshot()
+
+
+def get_trace(trace_id: str) -> list[dict[str, Any]]:
+    """All events for a trace, ts-ascending (FR-016). Empty list if
+    unconfigured or the sink doesn't implement read_trace()."""
+    runtime = get_runtime()
+    if runtime.sink is None or not hasattr(runtime.sink, "read_trace"):
+        if runtime.sink is not None:
+            _logger.warning("nosql_trace: configured sink has no read_trace(); get_trace() returns []")
+        return []
+    return runtime.sink.read_trace(trace_id)
+
+
+def list_traces(
+    *, tenant_id: str | None = None, session_id: str | None = None, limit: int = 100
+) -> list[dict[str, Any]]:
+    """Distinct recent trace summaries filtered by identity fields
+    (FR-016). Empty list if unconfigured or the sink doesn't implement
+    list_traces()."""
+    runtime = get_runtime()
+    if runtime.sink is None or not hasattr(runtime.sink, "list_traces"):
+        if runtime.sink is not None:
+            _logger.warning("nosql_trace: configured sink has no list_traces(); list_traces() returns []")
+        return []
+    return runtime.sink.list_traces(tenant_id=tenant_id, session_id=session_id, limit=limit)

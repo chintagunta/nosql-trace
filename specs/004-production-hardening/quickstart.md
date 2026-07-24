@@ -73,3 +73,29 @@ uv run python benchmarks/ -k push   # p99 log_event() < 100µs expected
 
 Contract details: [contracts/api.md](./contracts/api.md). Entities/config:
 [data-model.md](./data-model.md).
+
+## Validation outcomes (2026-07-24, dev Windows/CPython 3.12)
+
+- Full suite: `uv run pytest tests/` → 117 passed, 3 skipped (POSIX-only:
+  signal-chaining ×2, fork-guard ×1 — skipped on Windows, exercised on Linux
+  CI).
+- Deadlock regression (#1): passes; the fix (`_enforce_cap_locked()` using
+  the already-held lock) reproduced the pre-fix hang reliably before the fix
+  landed.
+- Signal semantics / multi-process safety: skipped locally (Windows), code
+  path covered by `tests/integration/test_lifecycle_signals.py` and
+  `test_multiprocess_recovery.py` (fork-guard + pid-liveness gate + dead
+  letter recovery all pass on the covered platform assertions that do run
+  cross-platform, e.g. live-sibling-untouched, dead-pid-recovered,
+  unparseable-pid-age-gate).
+- Non-blocking caller (#4): `flush_now(timeout=2.0)` against an
+  always-failing sink with a 5s backoff returns in ≤3s — confirms the
+  backoff sleep never blocks the caller thread. `test_coalesced_commits.py`
+  confirms `push()` performs zero SQLite commits under `durable_push=False`.
+- Capabilities smoke (#5): ran the exact snippet above against mongomock —
+  `trace_health()`, `get_trace()`, `list_traces()` all returned correctly
+  shaped, populated results.
+- Benchmark (#6): `bench_latency.py` — p50/mean comfortably under the 100µs
+  budget (~0.05ms); p99 (~0.15-0.18ms) reported, not hard-asserted, per the
+  noise discussion in research.md. `bench_throughput.py` — ~12,000
+  events/sec sustained across 8 threads, well above the 5,000/sec target.

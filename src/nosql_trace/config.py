@@ -1,8 +1,11 @@
-from dataclasses import dataclass, field
-from typing import Literal
+import logging
+from dataclasses import dataclass
+from typing import Callable, Literal
 
 from nosql_trace.errors import ConfigurationError
-from nosql_trace.models import DropCallback
+from nosql_trace.models import DropCallback, LogEvent
+
+_logger = logging.getLogger("nosql_trace")
 
 _SUPPORTED_BACKENDS = ("mongodb", "dynamodb")
 
@@ -47,6 +50,15 @@ class Config:
     server_selection_timeout_ms: int = 5000
     ttl_seconds: int | None = None
 
+    # write coalescing (FR-011)
+    commit_batch_size: int = 200
+    commit_interval_s: float = 0.2
+    durable_push: bool = False
+
+    # sampling / redaction (FR-012/FR-013)
+    sample_rate: float = 1.0
+    redact_callback: Callable[[LogEvent], LogEvent | None] | None = None
+
     # behavior
     fail_silently: bool = True
     on_drop_callback: DropCallback | None = None
@@ -74,6 +86,12 @@ class Config:
             raise ConfigurationError("batch_size must be positive")
         if self.max_retries <= 0:
             raise ConfigurationError("max_retries must be positive")
+        if self.commit_batch_size <= 0:
+            raise ConfigurationError("commit_batch_size must be positive")
+        if self.commit_interval_s <= 0:
+            raise ConfigurationError("commit_interval_s must be positive")
+        if not 0.0 <= self.sample_rate <= 1.0:
+            raise ConfigurationError("sample_rate must be within [0.0, 1.0]")
 
 
 class _Runtime:
@@ -84,6 +102,7 @@ class _Runtime:
     buffer = None
     sink = None
     worker = None
+    pid: int | None = None
 
 
 _runtime = _Runtime()
@@ -104,6 +123,8 @@ def _build_sink(config: Config):
 
 
 def configure(**kwargs) -> None:
+    import os
+
     from nosql_trace.buffer.sqlite_buffer import SQLiteBuffer
     from nosql_trace.worker import lifecycle
     from nosql_trace.worker.flush_worker import FlushWorker
@@ -125,10 +146,14 @@ def configure(**kwargs) -> None:
         new_config.buffer_path,
         max_buffer_bytes=new_config.max_buffer_bytes,
         on_drop=_on_drop,
+        durable_push=new_config.durable_push,
+        commit_batch_size=new_config.commit_batch_size,
     )
     sink = _build_sink(new_config)
     sink.ensure_indexes()
     worker = FlushWorker(buffer, sink, new_config)
+    buffer.notify_size_threshold_cb = worker.notify_size_threshold
+    buffer.size_threshold = new_config.batch_size
     worker.start()
     lifecycle.register(worker)
 
@@ -136,3 +161,43 @@ def configure(**kwargs) -> None:
     _runtime.buffer = buffer
     _runtime.sink = sink
     _runtime.worker = worker
+    _runtime.pid = os.getpid()
+    _logger.info("nosql_trace: configured (backend=%s)", new_config.backend)
+
+
+def _reinit_after_fork() -> None:
+    """Rebuilds buffer/sink/worker for the current (forked-child) pid,
+    reusing the stored Config. pymongo/boto3 clients are themselves
+    fork-unsafe, so the sink is recreated too (FR-004, research R4)."""
+    import os
+
+    from nosql_trace.buffer.sqlite_buffer import SQLiteBuffer
+    from nosql_trace.worker import lifecycle
+    from nosql_trace.worker.flush_worker import FlushWorker
+
+    config = _runtime.config
+    assert config is not None
+
+    def _on_drop(event, reason):
+        if config.on_drop_callback:
+            config.on_drop_callback(event, reason)
+
+    buffer = SQLiteBuffer(
+        config.buffer_path,
+        max_buffer_bytes=config.max_buffer_bytes,
+        on_drop=_on_drop,
+        durable_push=config.durable_push,
+        commit_batch_size=config.commit_batch_size,
+    )
+    sink = _build_sink(config)
+    sink.ensure_indexes()
+    worker = FlushWorker(buffer, sink, config)
+    buffer.notify_size_threshold_cb = worker.notify_size_threshold
+    buffer.size_threshold = config.batch_size
+    worker.start()
+    lifecycle.register(worker)
+
+    _runtime.buffer = buffer
+    _runtime.sink = sink
+    _runtime.worker = worker
+    _runtime.pid = os.getpid()

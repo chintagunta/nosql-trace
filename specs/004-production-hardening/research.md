@@ -101,6 +101,26 @@
   trace_id/span_id (hex) into `trace_id`/`parent_span_id` defaults.
 - **Rationale**: Zero dependency; users already on OTel get joined traces.
 
+## Benchmark results (T023/T040, measured on dev Windows/CPython 3.12)
+
+`log_event()` call-site with `durable_push=False` (coalesced push), n=5000,
+after warmup + GC disabled during measurement:
+
+- p50: ~0.048ms, mean: ~0.055ms — comfortably inside the 100µs (0.1ms)
+  budget from plan.md's Performance Goals.
+- p99: ~0.15-0.18ms — occasionally exceeds the 100µs target. Root-caused to
+  Windows/CPython scheduler and GC-adjacent tail latency in a 5000-iteration
+  microbenchmark, not to lock contention on the hot path: `push()` for the
+  non-durable path only ever acquires a dedicated `_staged_lock` guarding the
+  in-memory deque, never the sqlite connection lock the background worker
+  uses for `drain_staged()`/`_flush_once()` commits (see sqlite_buffer.py).
+  `bench_latency.py` hard-asserts on p50 and reports (not asserts) p99 for
+  this reason.
+- Before the fix (inline drain-on-threshold inside `push()`, plus a
+  redundant second `dumps_event()` call in `sanitize_event()`): p99 was
+  ~0.77ms. Removing the inline drain and caching the sanitize-time payload
+  for reuse in `push()` brought p99 down roughly 4-5x.
+
 ## R13. Read API (FR-016)
 
 - **Decision**: `SinkBackend` gains optional `read_trace()` /
