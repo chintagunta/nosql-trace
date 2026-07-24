@@ -154,6 +154,36 @@ def log_event(
     status: str = "ok",
     error: str | None = None,
 ) -> str:
+    """Records one event to the local durable buffer.
+
+    Validates and buffers the event with a single local SQLite write (or a
+    memory-only append when ``durable_push=False``, the default) — never a
+    network round-trip on the calling thread. Any identity/trace fields
+    left as ``None`` are filled from the ambient ``trace()``/``span()``
+    context if one is active. Failures are swallowed unless
+    ``fail_silently=False`` was passed to :func:`nosql_trace.configure`.
+
+    Args:
+        kind: Event category (``EventKind.LLM_CALL``/``TOOL_CALL``/
+            ``AGENT_STEP``/``CUSTOM``, or the equivalent string value).
+        name: Human-readable event name (e.g. a tool or model name).
+        trace_id: Overrides the ambient trace id for this event only.
+        span_id: This event's own span id, if it represents a span.
+        parent_span_id: Overrides the ambient parent span id.
+        session_id: Overrides the ambient session id.
+        user_id: Overrides the ambient user id.
+        tenant_id: Overrides the ambient tenant id.
+        workflow_id: Overrides the ambient workflow id.
+        input: Arbitrary JSON-serializable input payload.
+        output: Arbitrary JSON-serializable output payload.
+        metadata: Arbitrary JSON-serializable metadata.
+        duration_ms: How long the recorded operation took, in milliseconds.
+        status: ``"ok"`` or ``"error"``.
+        error: Error message, when ``status="error"``.
+
+    Returns:
+        The generated ULID event id.
+    """
     return _build_and_push_event(
         kind,
         name,
@@ -230,6 +260,24 @@ def log_llm(
 
 @contextmanager
 def span(name: str, kind: EventKind = EventKind.AGENT_STEP, trace_id: str | None = None, **metadata):
+    """Context manager that records exactly one event on exit.
+
+    Generates a new ``span_id``, links it to the ambient ``parent_span_id``
+    (if any), and logs one event when the ``with`` block exits — with
+    ``duration_ms`` measured automatically and ``status``/``error`` derived
+    from whether the block raised. Anything logged inside the block via
+    :func:`log_event`/:func:`log_llm` inherits this span's id as its parent.
+
+    Args:
+        name: Event name for the span's own recorded event.
+        kind: Event kind for the span's own recorded event.
+        trace_id: Trace id to use for this span; if omitted, uses the
+            ambient trace id or generates one if none is active.
+        **metadata: Stored as the recorded event's ``metadata``.
+
+    Yields:
+        The generated ``span_id``.
+    """
     trace_token = None
     effective_trace_id = trace_id if trace_id is not None else context.get_trace_id()
     if effective_trace_id is None:
@@ -269,6 +317,20 @@ def span(name: str, kind: EventKind = EventKind.AGENT_STEP, trace_id: str | None
 
 
 def traced(name: str | None = None):
+    """Decorator form of :func:`span`.
+
+    Wraps the decorated function so every call runs inside a
+    :func:`span` block, recording one event named after the function
+    (or ``name``, if given) with the call's duration and outcome.
+
+    Args:
+        name: Event name for the span; defaults to the wrapped function's
+            ``__qualname__`` if omitted.
+
+    Returns:
+        A decorator that wraps the target function.
+    """
+
     def decorator(func):
         span_name = name or func.__qualname__
 
@@ -283,6 +345,16 @@ def traced(name: str | None = None):
 
 
 def flush(timeout: float = 5.0) -> None:
+    """Blocks until the local buffer is drained or ``timeout`` elapses.
+
+    Signals the background flush worker to drain everything currently
+    buffered and waits for it, rather than looping on the caller thread —
+    a failing sink's retry backoff never blocks this call past ``timeout``
+    (FR-005). No-op if :func:`nosql_trace.configure` hasn't been called.
+
+    Args:
+        timeout: Maximum time to wait, in seconds.
+    """
     runtime = get_runtime()
     if runtime.worker is None:
         return

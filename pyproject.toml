@@ -18,6 +18,10 @@ crewai = ["crewai>=0.30"]
 agno = ["agno>=1.0"]
 llama-index = ["llama-index-core>=0.10"]
 pydantic-ai = ["pydantic-ai>=0.0.30"]
+# Kept identical to [dependency-groups].docs below; this is the
+# pip-installable form Read the Docs' build step uses (research.md R5,
+# specs/005-sphinx-docs).
+docs = ["sphinx>=7.2", "sphinx_rtd_theme>=2.0"]
 
 [dependency-groups]
 dev = [
@@ -26,6 +30,7 @@ dev = [
     "mongomock>=4.1",
     "moto[dynamodb]>=5.0",
 ]
+docs = ["sphinx>=7.2", "sphinx_rtd_theme>=2.0"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
