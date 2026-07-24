@@ -59,14 +59,45 @@ class DynamoSink:
             raise DeliveryError(str(exc), transient=transient) from exc
 
     def ensure_indexes(self) -> None:
-        """Verifies the configured table exists; DynamoDB has no secondary
-        index equivalent of Mongo's ensure_indexes() to set up on demand
-        here (indexes are defined at table-creation time), so this is a
-        table-reachability check."""
+        """Verifies the configured table exists, then attempts to add a
+        tenant_id/session_id GSI via update_table -- the closest DynamoDB
+        analogue of Mongo's on-demand ensure_indexes(), tolerating
+        ResourceInUseException the same way Mongo's ensure_indexes()
+        tolerates unsupported index options on Mongo-API-compatible
+        flavors. GSI creation is asynchronous (CREATING status) and not
+        immediately queryable (see research.md)."""
         try:
             self._table.load()
         except ClientError as exc:
             raise ConfigurationError(f"dynamo_table_name {self._config.dynamo_table_name!r} unreachable: {exc}") from exc
+
+        gsi_name = "tenant_id-session_id-index"
+        existing = {gsi["IndexName"] for gsi in (self._table.global_secondary_indexes or [])}
+        if gsi_name in existing:
+            return
+        try:
+            self._table.update(
+                AttributeDefinitions=[
+                    {"AttributeName": "tenant_id", "AttributeType": "S"},
+                    {"AttributeName": "session_id", "AttributeType": "S"},
+                ],
+                GlobalSecondaryIndexUpdates=[
+                    {
+                        "Create": {
+                            "IndexName": gsi_name,
+                            "KeySchema": [
+                                {"AttributeName": "tenant_id", "KeyType": "HASH"},
+                                {"AttributeName": "session_id", "KeyType": "RANGE"},
+                            ],
+                            "Projection": {"ProjectionType": "ALL"},
+                        }
+                    }
+                ],
+            )
+        except ClientError as exc:
+            code = exc.response.get("Error", {}).get("Code", "")
+            if code != "ResourceInUseException":
+                raise
 
     def close(self) -> None:
         pass

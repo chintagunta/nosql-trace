@@ -74,12 +74,12 @@ class FlushWorker:
         )
         if self._consecutive_failures >= _CIRCUIT_BREAKER_THRESHOLD:
             self._circuit_open_until = time.time() + _CIRCUIT_BREAKER_COOLDOWN_S
-        self._buffer.requeue(seqs, error_reason=reason, max_retries=self._config.max_retries)
+        self._buffer.requeue(seqs, error_reason=f"transient: {reason}", max_retries=self._config.max_retries)
         time.sleep(backoff)
 
     def _handle_permanent_failure(self, seqs: list[int], reason: str) -> None:
         if hasattr(self._buffer, "move_to_dead_letter"):
-            self._buffer.move_to_dead_letter(seqs, error_reason=reason)
+            self._buffer.move_to_dead_letter(seqs, error_reason=f"permanent: {reason}")
         else:
             self._buffer.ack(seqs)
 

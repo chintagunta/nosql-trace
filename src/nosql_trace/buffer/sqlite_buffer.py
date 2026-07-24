@@ -158,6 +158,59 @@ class SQLiteBuffer:
             (count,) = self._conn.execute("SELECT COUNT(*) FROM pending_logs").fetchone()
         return count
 
+    def oldest_pending_age_s(self) -> float | None:
+        import time
+
+        with self._lock:
+            row = self._conn.execute("SELECT MIN(created_at) FROM pending_logs").fetchone()
+        oldest = row[0] if row else None
+        if oldest is None:
+            return None
+        return time.time() - oldest
+
+    def dead_letter_snapshot(self) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id, created_at, attempts, error_reason FROM dead_letter ORDER BY seq"
+            ).fetchall()
+        return [
+            {"id": row_id, "created_at": created_at, "attempts": attempts, "error_reason": error_reason}
+            for row_id, created_at, attempts, error_reason in rows
+        ]
+
+    def dead_letter_count(self) -> int:
+        with self._lock:
+            (count,) = self._conn.execute("SELECT COUNT(*) FROM dead_letter").fetchone()
+        return count
+
+    def requeue_dead_letters(self, ids: list[str] | None = None, *, only_errors: bool = False) -> int:
+        """Moves matching dead_letter rows back into pending_logs with
+        attempts reset to 0 (INSERT OR IGNORE on id for dedup), for
+        replay()/replay_errors() (FR-008/FR-009). only_errors=True limits
+        to rows classified as permanent (error_reason prefixed
+        'permanent:' by FlushWorker) rather than transient-retries-exhausted
+        ones (prefixed 'transient:') -- reusing DeliveryError.transient, the
+        library's existing error classification, per spec Assumptions."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT seq, id, payload, created_at, error_reason FROM dead_letter ORDER BY seq"
+            ).fetchall()
+            requeued = 0
+            for seq, row_id, payload, created_at, error_reason in rows:
+                if ids is not None and row_id not in ids:
+                    continue
+                if only_errors and (error_reason or "").startswith("transient:"):
+                    continue
+                self._conn.execute(
+                    "INSERT OR IGNORE INTO pending_logs (id, payload, created_at, attempts) "
+                    "VALUES (?, ?, ?, 0)",
+                    (row_id, payload, created_at),
+                )
+                self._conn.execute("DELETE FROM dead_letter WHERE seq = ?", (seq,))
+                requeued += 1
+            self._conn.commit()
+        return requeued
+
     def enforce_cap(self) -> None:
         try:
             file_size = os.path.getsize(self._path)

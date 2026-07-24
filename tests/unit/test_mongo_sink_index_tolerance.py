@@ -30,4 +30,4 @@ def test_ensure_indexes_tolerates_unsupported_index_option(sink, monkeypatch):
     sink.ensure_indexes()  # must not raise
 
     assert sink._metrics.snapshot()["dropped"] == 1
-    assert len(calls) == 2  # second index still attempted after first failed
+    assert len(calls) == 3  # remaining indexes still attempted after first failed

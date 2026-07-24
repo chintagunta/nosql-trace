@@ -128,6 +128,80 @@ If a `span()` is active on the current thread/task, `trace_id` and
 `parent_span_id` are filled in automatically — pass them explicitly to
 override.
 
+### Identity-scoped tracing
+
+```python
+with nosql_trace.trace(tenant_id="acme", user_id="u-42", session_id="s-1", workflow_id="research-agent"):
+    nosql_trace.log_event("agent_step", "plan")
+```
+
+`trace()` sets `session_id`/`user_id`/`tenant_id`/`workflow_id` (and
+`trace_id`, generating one if you don't supply it) for every
+`log_event()`/`span()`/`log_llm()` call made inside the `with` block, the
+same way `trace_id` already propagates via `contextvars`. All four fields
+are optional, stored as top-level (not `metadata`-nested) fields, and
+indexed per backend — a MongoDB compound index on `(tenant_id, session_id,
+ts)`, a DynamoDB GSI on `(tenant_id, session_id)` — so filtering by
+tenant/user/session/workflow doesn't require a full scan.
+
+### LLM token & cost tracking
+
+```python
+nosql_trace.log_llm(
+    model="gpt-5", provider="openai",
+    prompt_tokens=300, completion_tokens=400, total_tokens=700,
+    latency=812.3, cost={"input": 0.001, "output": 0.004},
+    input={"messages": [...]}, output={"text": "..."},
+)
+```
+
+`log_llm()` is a thin wrapper over `log_event()` that stores model,
+provider, token counts, latency, and cost as a structured `llm_usage`
+sub-schema. Unlike `input`/`output`, `llm_usage` is **never truncated or
+dropped** by the size guardrails — cost data survives even when the
+surrounding payload is large enough to be truncated.
+
+### Operational health & dead-letter replay
+
+```python
+nosql_trace.trace_health()
+# -> {"pending": 12, "failed": 2, "retries": 2, "dead_lettered": 1,
+#     "buffer_size_bytes": 12, "oldest_event_age_s": 4.2}
+
+nosql_trace.export_dead_letters()  # inspect without removing
+nosql_trace.replay()               # redeliver every dead-lettered event
+nosql_trace.replay_errors()        # redeliver only permanent-classified failures
+```
+
+These wrap the dead-letter table and metrics counters that already back
+the crash-recovery/retry machinery — no new storage, just a public API
+surface. `replay()`/`replay_errors()` reuse the same dedup-by-event-id
+delivery path as normal flushing, so already-delivered events are never
+duplicated.
+
+### SDK auto-instrumentation (opt-in extras)
+
+```bash
+uv add "nosql_trace[openai]"   # or [anthropic], [langchain], [crewai], [agno], [llama-index], [pydantic-ai]
+```
+
+```python
+from nosql_trace.integrations.openai import trace_openai
+
+client = trace_openai()(OpenAI())
+client.chat.completions.create(model="gpt-5", messages=[...])  # automatically traced via log_llm()
+```
+
+Each of the seven decorators (`trace_openai`, `trace_anthropic`,
+`trace_langchain`, `trace_crewai`, `trace_agno`, `trace_llamaindex`,
+`trace_pydanticai`) lives in its own module under
+`nosql_trace.integrations` and is never imported by the base package —
+installing `nosql_trace` with no extras adds zero new runtime
+dependencies. Using a decorator whose extra isn't installed raises a
+`ConfigurationError` naming the `pip install` command needed, instead of
+an opaque `ImportError`. Wrapped calls always return the original value
+and propagate the original exception unchanged.
+
 ## Choosing a backend
 
 ```python
@@ -274,6 +348,23 @@ def span(name: str, kind: EventKind = EventKind.AGENT_STEP, trace_id: str | None
 def traced(name: str | None = None): ...
     # decorator form of span()
 
+def trace(
+    *, session_id=None, user_id=None, tenant_id=None, workflow_id=None, trace_id=None,
+): ...  # context manager; sets identity fields (+ trace_id) for everything logged inside it
+
+def log_llm(
+    model: str, provider: str, *,
+    prompt_tokens=None, completion_tokens=None, total_tokens=None,
+    latency=None, cost=None, input=None, output=None, **kwargs,
+) -> str: ...  # returns the generated event id; kwargs accept the same trace_id/session_id/etc. as log_event()
+
+def trace_health() -> dict: ...
+    # {"pending", "failed", "retries", "dead_lettered", "buffer_size_bytes", "oldest_event_age_s"}
+
+def replay() -> int: ...          # redeliver all dead-lettered events; returns count requeued
+def replay_errors() -> int: ...   # redeliver only permanent-classified dead-lettered events
+def export_dead_letters() -> list[dict]: ...  # inspect dead-lettered records without removing them
+
 def flush(timeout: float = 5.0) -> None: ...
     # blocking manual flush of everything currently buffered
 ```
@@ -283,9 +374,11 @@ and `log_event`/`span`/`traced`/`flush` are identical regardless of backend.
 
 Full behavioral contracts:
 [specs/001-agentlog-mongo-sink/contracts/public-api.md](specs/001-agentlog-mongo-sink/contracts/public-api.md)
-(original Mongo-only contract) and
+(original Mongo-only contract),
 [specs/002-multi-backend-sinks/contracts/public-api.md](specs/002-multi-backend-sinks/contracts/public-api.md)
-(multi-backend additions: `backend` selector, per-backend guarantees).
+(multi-backend additions: `backend` selector, per-backend guarantees), and
+[specs/003-production-essentials/contracts/public-api.md](specs/003-production-essentials/contracts/public-api.md)
+(identity fields, `log_llm()`, health/replay, SDK auto-instrumentation).
 
 ## Performance
 
@@ -329,16 +422,20 @@ Project layout:
 ```text
 src/nosql_trace/
 ├── __init__.py       # public API re-exports
-├── api.py             # log_event(), span(), traced(), flush()
+├── api.py             # log_event(), span(), traced(), trace(), log_llm(), flush(),
+│                       #   trace_health(), replay(), replay_errors(), export_dead_letters()
 ├── config.py           # Config dataclass, backend selection, configure()
-├── models.py            # LogEvent, EventKind
-├── context.py            # contextvars for trace_id/span stack
+├── models.py            # LogEvent, EventKind, LLMUsage
+├── context.py            # contextvars for trace_id/span stack/identity fields
 ├── serialization.py       # ULID generation, JSON encode/decode, size guardrails
 ├── errors.py               # exception types
 ├── buffer/                  # BufferBackend protocol + SQLite (WAL) implementation
 ├── sink/                     # SinkBackend protocol + MongoDB + DynamoDB implementations
 ├── worker/                    # background flush thread + lifecycle hooks
-└── _internal/metrics.py        # local counters (queued/flushed/failed/dropped)
+├── _internal/metrics.py        # local counters (queued/flushed/failed/dropped)
+└── integrations/                 # opt-in SDK auto-instrumentation (openai, anthropic,
+                                    #   langchain, crewai, agno, llamaindex, pydanticai);
+                                    #   never imported by __init__.py
 
 tests/{unit,integration,contract}/
 benchmarks/{bench_latency,bench_throughput}.py
@@ -348,6 +445,7 @@ benchmarks/{bench_latency,bench_throughput}.py
 
 - [specs/001-agentlog-mongo-sink/](specs/001-agentlog-mongo-sink/) — original durable MongoDB sink (spec, plan, tasks)
 - [specs/002-multi-backend-sinks/](specs/002-multi-backend-sinks/) — DynamoDB + Mongo-flavor compatibility extension
+- [specs/003-production-essentials/](specs/003-production-essentials/) — identity fields, cost tracking, health/replay, SDK auto-instrumentation
 
 ## License
 
