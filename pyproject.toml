@@ -1,6 +1,6 @@
 [project]
 name = "nosql-trace"
-version = "0.1.0"
+version = "0.2.0"
 description = "Durable, pluggable NoSQL log sink for agentic workflows (MongoDB, DynamoDB, and Mongo-API-compatible flavors), with identity/cost tracking and opt-in SDK auto-instrumentation"
 readme = "README.md"
 requires-python = ">=3.12"
